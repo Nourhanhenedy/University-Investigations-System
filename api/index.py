@@ -22,23 +22,46 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 if __package__ in (None, ""):
-    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-    from api.db import DB, append_audit, get_json_setting, init_db, is_postgres, set_json_setting, today_iso, utc_now_iso
-    from api.rag import LEGAL_SOURCES, ingest_legal_document, predict_penalty_with_rag
-    from api.security import (
-        ROLES,
-        SESSION_COOKIE_NAME,
-        SESSION_TTL_SECONDS,
-        STAGE_AUTHORIZED_ROLE,
-        can_sign_stage,
-        can_view_confidential,
-        compute_audit_hash,
-        create_session_token,
-        generate_signature_code,
-        hash_password,
-        verify_password,
-        verify_session_token,
-    )
+    _ROOT_DIR = str(Path(__file__).resolve().parent.parent)
+    _API_DIR = str(Path(__file__).resolve().parent)
+    if _ROOT_DIR not in sys.path:
+        sys.path.insert(0, _ROOT_DIR)
+    if _API_DIR not in sys.path:
+        sys.path.insert(0, _API_DIR)
+    try:
+        from api.db import DB, append_audit, get_json_setting, init_db, is_postgres, set_json_setting, today_iso, utc_now_iso
+        from api.rag import LEGAL_SOURCES, ingest_legal_document, predict_penalty_with_rag
+        from api.security import (
+            ROLES,
+            SESSION_COOKIE_NAME,
+            SESSION_TTL_SECONDS,
+            STAGE_AUTHORIZED_ROLE,
+            can_sign_stage,
+            can_view_confidential,
+            compute_audit_hash,
+            create_session_token,
+            generate_signature_code,
+            hash_password,
+            verify_password,
+            verify_session_token,
+        )
+    except ImportError:
+        from db import DB, append_audit, get_json_setting, init_db, is_postgres, set_json_setting, today_iso, utc_now_iso
+        from rag import LEGAL_SOURCES, ingest_legal_document, predict_penalty_with_rag
+        from security import (
+            ROLES,
+            SESSION_COOKIE_NAME,
+            SESSION_TTL_SECONDS,
+            STAGE_AUTHORIZED_ROLE,
+            can_sign_stage,
+            can_view_confidential,
+            compute_audit_hash,
+            create_session_token,
+            generate_signature_code,
+            hash_password,
+            verify_password,
+            verify_session_token,
+        )
 else:
     from .db import DB, append_audit, get_json_setting, init_db, is_postgres, set_json_setting, today_iso, utc_now_iso
     from .rag import LEGAL_SOURCES, ingest_legal_document, predict_penalty_with_rag
@@ -61,7 +84,7 @@ STAGE_SLA_DAYS = [2, 3, 7, 5, 5, 3]
 MAX_FILE_BYTES = 4 * 1024 * 1024  # 4 MB safe for Vercel serverless payloads
 REPEAT_THRESHOLD = 2
 
-app = FastAPI(title="Wadi El-Nile University - Student Investigations API", version="2.0.0")
+app = FastAPI(title="Wadi El-Nile University - Student Investigations API", version="2.0.0", redirect_slashes=False)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
@@ -355,14 +378,20 @@ class StudentNotifyIn(BaseModel):
 
 
 @app.get("/api/health")
-def health() -> dict[str, Any]:
-    _ensure_init()
-    return {
-        "ok": True,
-        "database": "postgresql" if is_postgres() else "sqlite",
-        "ephemeral_vercel_sqlite": bool(os.environ.get("VERCEL") and not is_postgres()),
-        "server_time": utc_now_iso(),
-    }
+def health() -> Any:
+    try:
+        _ensure_init()
+        return {
+            "ok": True,
+            "database": "postgresql" if is_postgres() else "sqlite",
+            "ephemeral_vercel_sqlite": bool(os.environ.get("VERCEL") and not is_postgres()),
+            "server_time": utc_now_iso(),
+        }
+    except Exception as exc:
+        return JSONResponse(
+            status_code=500,
+            content={"ok": False, "detail": f"Database initialization error: {type(exc).__name__}: {exc}"},
+        )
 
 
 @app.post("/api/auth/login")
@@ -2515,7 +2544,7 @@ def verify_audit_chain(user: dict[str, Any] = Depends(get_current_user)) -> dict
 
 # Serve static frontend locally (on Vercel, public/ is served by Edge CDN)
 PUBLIC_DIR = Path(__file__).resolve().parent.parent / "public"
-if PUBLIC_DIR.exists():
+if PUBLIC_DIR.exists() and not os.environ.get("VERCEL"):
     app.mount("/", StaticFiles(directory=str(PUBLIC_DIR), html=True), name="public")
 
 

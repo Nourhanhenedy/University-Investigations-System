@@ -7,11 +7,18 @@ import importlib
 import json
 import os
 import sqlite3
+import tempfile
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Optional
 
-from .security import STAGE_AUTHORIZED_ROLE, compute_audit_hash, generate_signature_code, hash_password
+try:
+    from .security import STAGE_AUTHORIZED_ROLE, compute_audit_hash, generate_signature_code, hash_password
+except ImportError:
+    try:
+        from api.security import STAGE_AUTHORIZED_ROLE, compute_audit_hash, generate_signature_code, hash_password
+    except ImportError:
+        from security import STAGE_AUTHORIZED_ROLE, compute_audit_hash, generate_signature_code, hash_password
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 DEFAULT_LOCAL_DB = BASE_DIR / "data" / "nvu_investigations.db"
@@ -33,7 +40,7 @@ def is_postgres() -> bool:
 
 def get_sqlite_path() -> Path:
     if os.environ.get("VERCEL"):
-        return Path("/tmp/nvu_investigations.db")
+        return Path(tempfile.gettempdir()) / "nvu_investigations.db"
     DEFAULT_LOCAL_DB.parent.mkdir(parents=True, exist_ok=True)
     return DEFAULT_LOCAL_DB
 
@@ -137,7 +144,7 @@ _SCHEMA_INITIALIZED = False
 def init_db() -> None:
     """Create tables if needed and seed initial data on first run."""
     global _SCHEMA_INITIALIZED
-    if _SCHEMA_INITIALIZED and not os.environ.get("VERCEL"):
+    if _SCHEMA_INITIALIZED and (is_postgres() or get_sqlite_path().exists()):
         return
 
     with DB() as db:
@@ -356,10 +363,16 @@ def init_db() -> None:
             ("bylaw_documents", "source_id", "TEXT NOT NULL DEFAULT 'uni_bylaw'"),
             ("bylaw_chunks", "source_id", "TEXT NOT NULL DEFAULT 'uni_bylaw'"),
         ]:
-            try:
+            if db.pg:
+                has_col = db.fetchone(
+                    "SELECT 1 AS ok FROM information_schema.columns WHERE table_schema = 'public' AND table_name = ? AND column_name = ?",
+                    (tbl, col),
+                )
+            else:
+                cols_info = db.fetchall(f"PRAGMA table_info({tbl})")
+                has_col = any(c["name"] == col for c in cols_info)
+            if not has_col:
                 db.execute(f"ALTER TABLE {tbl} ADD COLUMN {col} {ddl}")
-            except Exception:
-                pass
 
         if not db.fetchone("SELECT key FROM app_settings WHERE key = 'recent_activities_roles'"):
             db.execute(
@@ -908,7 +921,7 @@ def _seed_data(db: DB) -> None:
     )
 
     # Seed an active Appeal on Case 2 (step 3: Under Review)
-    db.insert(
+    ap1_id = db.insert(
         """
         INSERT INTO appeals (
             appeal_number, case_id, current_step, status, submitted_at, hearing_date,
@@ -953,7 +966,7 @@ def _seed_data(db: DB) -> None:
     append_audit(
         db,
         case_id=c2,
-        appeal_id=1,
+        appeal_id=ap1_id,
         actor_user_id=user_ids["sa"],
         actor_name="أ. سامي فؤاد",
         actor_role="sa",

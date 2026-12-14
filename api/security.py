@@ -17,7 +17,7 @@ try:
 
     _PH = PasswordHasher()
     HAS_ARGON2 = True
-except ImportError:  # pragma: no cover
+except Exception:  # pragma: no cover
     _PH = None
     HAS_ARGON2 = False
 

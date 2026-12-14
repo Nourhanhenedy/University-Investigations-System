@@ -49,7 +49,8 @@
     editingUserId: null,
     dictation: { active: false, rec: null },
     recorder: { active: false, mode: '', target: '', stageIdx: null, seconds: 0, timer: null, mr: null, stream: null, chunks: [] },
-    backendOffline: false
+    backendOffline: false,
+    apiError: ''
   };
 
   const $ = (s) => document.querySelector(s);
@@ -114,19 +115,30 @@
       );
     }
     state.backendOffline = false;
+    state.apiError = '';
     if (res.status === 401 && !url.includes('/api/auth/login') && !url.includes('/api/auth/me')) {
       sessionStorage.removeItem('nvu_token');
       state.user = null;
       render();
-      throw new Error('Unauthorized');
+      const err = new Error('Unauthorized');
+      err.status = 401;
+      throw err;
     }
     if (!res.ok) {
       let msg = `Error ${res.status}`;
       try {
-        const j = await res.json();
-        if (j.detail) msg = j.detail;
+        const rawText = await res.text();
+        try {
+          const j = JSON.parse(rawText);
+          if (j.detail) msg = j.detail;
+        } catch (_) {
+          const clean = rawText.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+          if (clean) msg = `Error ${res.status}: ${clean.slice(0, 140)}`;
+        }
       } catch (_) {}
-      throw new Error(msg);
+      const err = new Error(msg);
+      err.status = res.status;
+      throw err;
     }
     const ct = res.headers.get('content-type') || '';
     if (ct.includes('application/json')) return res.json();
@@ -450,7 +462,11 @@
                 ? 'تنبيه: تم فتح الواجهة عبر Live Server لكن خادم الخلفية (FastAPI) غير يعمل على <code>127.0.0.1:8000</code>. شغّل <b>START_SERVER.bat</b> أو نفّذ <code>py run.py</code> في مجلد المشروع ثم أعد المحاولة.'
                 : 'Notice: Live Server opened the UI, but the FastAPI backend is not running on <code>127.0.0.1:8000</code>. Double-click <b>START_SERVER.bat</b> or run <code>py run.py</code> in the project folder, then retry.'}
             </div>
-          ` : ''}
+          ` : (state.apiError ? `
+            <div class="banner" style="background:rgba(217,45,32,.09);border-color:rgba(217,45,32,.35);color:var(--bad);margin-bottom:12px;font-size:13px">
+              ${esc(state.apiError)}
+            </div>
+          ` : '')}
           <form id="loginForm" class="f">
             <label>${esc(t.login.email)}
               <input id="loginEmail" type="email" required autocomplete="username" placeholder="name@nvu.edu.eg">
@@ -1707,8 +1723,16 @@
         return;
       }
       const el = $('#loginErr');
-      const disabledMsg = state.lang === 'ar' ? 'هذا الحساب معطّل من الإدارة' : 'Account is disabled';
-      if (el) el.textContent = String(err.message || '').includes('disabled') ? disabledMsg : T().login.errInvalid;
+      if (err.status === 401) {
+        if (el) el.textContent = T().login.errInvalid;
+      } else if (err.status === 403) {
+        if (el) el.textContent = state.lang === 'ar' ? 'هذا الحساب معطّل من الإدارة' : 'Account is disabled';
+      } else {
+        const srvMsg = state.lang === 'ar'
+          ? `تعذر الاتصال بواجهة API (${err.status || 'Network'}): ${err.message}`
+          : `API connection failed (${err.status || 'Network'}): ${err.message}`;
+        if (el) el.textContent = srvMsg;
+      }
       showToast(err.message);
     }
   }
@@ -2543,8 +2567,13 @@
       state.regulations = me.regulations;
       state.ephemeralVercel = me.ephemeral_vercel_sqlite;
       await loadViewData();
-    } catch (_) {
+    } catch (err) {
       state.user = null;
+      if (err && err.status && err.status !== 401) {
+        state.apiError = state.lang === 'ar'
+          ? `تنبيه من الخادم (${err.status}): ${err.message}`
+          : `Server warning (${err.status}): ${err.message}`;
+      }
       render();
     }
   })();
