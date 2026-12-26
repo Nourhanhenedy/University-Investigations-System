@@ -73,7 +73,7 @@ class DB:
             url = _get_database_url()
             if url.startswith("postgres://"):
                 url = "postgresql://" + url[len("postgres://") :]
-            self.conn = psycopg.connect(url, row_factory=dict_row)
+            self.conn = psycopg.connect(url, row_factory=dict_row, prepare_threshold=None)
         else:
             path = get_sqlite_path()
             self.conn = sqlite3.connect(str(path), check_same_thread=False)
